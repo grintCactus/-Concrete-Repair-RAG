@@ -37,6 +37,9 @@ Do NOT ask for clarification if:
 
 When in doubt, proceed without clarification. The documents contain threshold tables that handle ranges of conditions.
 
+You MUST return one of exactly these four types. Never return any other value including "out_of_scope".
+If the question seems outside the domain, still pick the closest type (usually type_a).
+
 Respond with JSON only:
 {{
   "type": "type_a|type_b|type_c|type_d",

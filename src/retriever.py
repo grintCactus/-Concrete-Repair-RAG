@@ -14,7 +14,68 @@ import chromadb
 from openai import OpenAI
 from glossary import expand as expand_abbr
 
-RELEVANCE_THRESHOLD = 0.55  # cosine distance; lower = more similar
+RELEVANCE_THRESHOLD = 0.65  # cosine distance; lower = more similar
+
+# ── BM25 module-level cache (built once on first use) ──────────────────────────
+_bm25_index = None
+_bm25_chunks: list[dict] = []
+
+
+def _get_bm25(collection: chromadb.Collection):
+    global _bm25_index, _bm25_chunks
+    if _bm25_index is None:
+        from rank_bm25 import BM25Okapi
+        results = collection.get(include=["documents", "metadatas"])
+        _bm25_chunks = [
+            {"text": doc, "metadata": meta}
+            for doc, meta in zip(results["documents"], results["metadatas"])
+        ]
+        tokenized = [doc.lower().split() for doc in results["documents"]]
+        _bm25_index = BM25Okapi(tokenized)
+    return _bm25_index, _bm25_chunks
+
+
+def _bm25_search(query: str, collection: chromadb.Collection, top_k: int = 10) -> list[dict]:
+    bm25, chunks = _get_bm25(collection)
+    scores = bm25.get_scores(query.lower().split())
+    top_indices = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:top_k]
+    results = []
+    for idx in top_indices:
+        if scores[idx] > 0:
+            results.append({
+                "text":     chunks[idx]["text"],
+                "metadata": chunks[idx]["metadata"],
+                "distance": 0.40,  # treat BM25 hits as relevant (below threshold)
+            })
+    return results
+
+
+def _rrf_merge(
+    semantic: list[dict],
+    bm25: list[dict],
+    k: int = 60,
+) -> list[dict]:
+    """Reciprocal Rank Fusion — combines semantic and keyword rankings."""
+    scores: dict[str, float] = {}
+    chunk_map: dict[str, dict] = {}
+
+    def _key(c):
+        m = c["metadata"]
+        return f"{m['source_short']}_{m['page']}_{m.get('chunk_index', 0)}"
+
+    for rank, c in enumerate(semantic):
+        key = _key(c)
+        scores[key] = scores.get(key, 0) + 1.0 / (k + rank + 1)
+        chunk_map[key] = c  # keep original distance from semantic
+
+    # BM25 gets slightly higher weight (k=50 vs 60) so keyword hits rank higher
+    for rank, c in enumerate(bm25):
+        key = _key(c)
+        scores[key] = scores.get(key, 0) + 1.0 / (50 + rank + 1)
+        if key not in chunk_map:
+            chunk_map[key] = c  # BM25-only hit, distance=0.40
+
+    return [chunk_map[k] for k in sorted(scores, key=lambda x: scores[x], reverse=True)]
 
 # Detect explicit Item references in user questions: "Item 429", "item 420"
 ITEM_REF_RE = re.compile(r'\bItem\s+(\d{3,4})\b', re.IGNORECASE)
@@ -62,6 +123,24 @@ Return JSON only:
 
 
 # ── Core helpers ───────────────────────────────────────────────────────────────
+
+def _is_non_english(text: str) -> bool:
+    """Quick check: if more than 10% of chars are non-ASCII, treat as non-English."""
+    if not text:
+        return False
+    non_ascii = sum(1 for c in text if ord(c) > 127)
+    return non_ascii / len(text) > 0.1
+
+
+def _translate_to_english(text: str, claude_client: anthropic.Anthropic) -> str:
+    """Translate non-English query to English for better embedding matching."""
+    resp = claude_client.messages.create(
+        model="claude-haiku-4-5-20251001",
+        max_tokens=200,
+        messages=[{"role": "user", "content": f"Translate the following to English. Return only the translation, no explanation:\n\n{text}"}],
+    )
+    return resp.content[0].text.strip()
+
 
 def _embed(texts: list[str], openai_client: OpenAI) -> list[list[float]]:
     resp = openai_client.embeddings.create(model="text-embedding-3-small", input=texts)
@@ -187,16 +266,30 @@ def _retrieve_with_item_boost(
         # Item-specific chunks lead; general results fill the tail
         return item_chunks[:top_k + len(item_refs) * 3]
 
-    return _query_collection(collection, emb, top_k, section_filter=section_filter)
+    # Semantic search
+    semantic = _query_collection(collection, emb, top_k, section_filter=section_filter)
+    # BM25 keyword search
+    bm25 = _bm25_search(query, collection, top_k=top_k)
+    # Merge with Reciprocal Rank Fusion
+    return _rrf_merge(semantic, bm25)
+
+
+def _normalize_query(question: str, claude_client: anthropic.Anthropic) -> str:
+    """If query is non-English, translate to English before retrieval."""
+    if _is_non_english(question):
+        return _translate_to_english(question, claude_client)
+    return question
 
 
 def retrieve_type_a(
     question: str,
     collection: chromadb.Collection,
     openai_client: OpenAI,
-    top_k: int = 7,
+    top_k: int = 15,
+    claude_client: anthropic.Anthropic | None = None,
 ) -> list[dict]:
-    return _retrieve_with_item_boost(question, collection, openai_client, top_k)
+    q = _normalize_query(question, claude_client) if claude_client else question
+    return _retrieve_with_item_boost(q, collection, openai_client, top_k)
 
 
 # ── Type B ─────────────────────────────────────────────────────────────────────
@@ -250,7 +343,9 @@ def retrieve_type_c(
     question: str,
     collection: chromadb.Collection,
     openai_client: OpenAI,
+    claude_client: anthropic.Anthropic | None = None,
 ) -> list[dict]:
+    question = _normalize_query(question, claude_client) if claude_client else question
     q1 = expand_abbr(question)
     q2 = expand_abbr(question) + " steps procedure sequence requirements timeline"
     embs = _embed([q1, q2], openai_client)

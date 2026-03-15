@@ -50,10 +50,22 @@ GLOSSARY = {
     "CIP":    "Cast-in-Place",
 
     # Testing
+    "NDE":    "Non-Destructive Evaluation",
     "NDT":    "Non-Destructive Testing",
+    "NSTM":   "Nondestructive Structural Testing Methods",
     "GPR":    "Ground Penetrating Radar",
     "HCP":    "Half-Cell Potential",
     "CSP":    "Concrete Surface Profile",
+    "UT":     "Ultrasonic Testing",
+    "MT":     "Magnetic Particle Testing",
+    "PT":     "Dye Penetrant Testing",
+    "RT":     "Radiographic Testing",
+    "SGC":    "Superpave Gyratory Compactor",
+    "JMF":    "Job Mix Formula",
+    "RAP":    "Reclaimed Asphalt Pavement",
+    "RAS":    "Reclaimed Asphalt Shingles",
+    "QC":     "Quality Control",
+    "QA":     "Quality Assurance",
 
     # Damage types
     "ASR":    "Alkali-Silica Reaction",
