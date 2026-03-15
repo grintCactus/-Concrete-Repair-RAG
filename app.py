@@ -447,7 +447,8 @@ with st.sidebar:
     # ── Single-file docs ──────────────────────────────────────────────────
     single_docs = [
         ("CRM",     "Concrete Repair Manual",              BASE / "crm.pdf"),
-        ("SPEC",    "Standard Specifications 2024",         BASE / "spec-book-0924.pdf"),
+        ("SPEC-24", "Standard Specifications 2024",         BASE / "spec-book-0924.pdf"),
+        ("SPEC-14", "Standard Specifications 2014",         BASE / "spec-book-2014.pdf"),
         ("MIG",     "Material Inspection Guide",            BASE / "mig.pdf"),
         ("DMS-4655","DMS-4655 Hydraulic Cement Concrete",  BASE / "4655.pdf"),
         ("DMS-6100","DMS-6100 Epoxy Systems",              BASE / "6100.pdf"),
